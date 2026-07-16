@@ -37,9 +37,11 @@ int main()
     createTrackbar("LowV",  "Control", &iLowV,  255); // Value (0 - 255)
     createTrackbar("HighV", "Control", &iHighV, 255);
 
-    // ----- Morphology (open/close) structuring element size slider -----
-    int morphSize = 3; // radius of the structuring element
-    createTrackbar("MorphSize", "Control", &morphSize, 20);
+    // ----- Morphology structuring element sizes (open and close controlled separately) -----
+    int openSize = 3;  // radius of the structuring element used for the open operation
+    int closeSize = 3; // radius of the structuring element used for the close operation
+    createTrackbar("OpenSize",  "Control", &openSize,  20);
+    createTrackbar("CloseSize", "Control", &closeSize, 20);
 
     Mat frame, hsv_img, thresh_img;
 
@@ -58,27 +60,51 @@ int main()
         cvtColor(frame, hsv_img, COLOR_BGR2HSV);
         inRange(hsv_img, Scalar(iLowH, iLowS, iLowV), Scalar(iHighH, iHighS, iHighV), thresh_img);
 
-        // ----- Morphological open then close to clean up noise -----
-        // Open removes small isolated specks, close fills small holes in the blob.
-        int size = std::max(1, morphSize); // avoid a zero-sized kernel
-        Mat structuringElement = getStructuringElement(
-            MORPH_ELLIPSE, Size(2 * size + 1, 2 * size + 1));
+        // ----- Morphological open, then a separate close, to clean up noise -----
+        // Open removes small isolated specks (uses its own kernel size).
+        int oSize = std::max(1, openSize); // avoid a zero-sized kernel
+        Mat openElement = getStructuringElement(
+            MORPH_ELLIPSE, Size(2 * oSize + 1, 2 * oSize + 1));
+        morphologyEx(thresh_img, thresh_img, MORPH_OPEN, openElement);
 
-        morphologyEx(thresh_img, thresh_img, MORPH_OPEN, structuringElement);
-        morphologyEx(thresh_img, thresh_img, MORPH_CLOSE, structuringElement);
+        // Close fills small holes in the blob (uses its own kernel size).
+        int cSize = std::max(1, closeSize);
+        Mat closeElement = getStructuringElement(
+            MORPH_ELLIPSE, Size(2 * cSize + 1, 2 * cSize + 1));
+        morphologyEx(thresh_img, thresh_img, MORPH_CLOSE, closeElement);
 
         // ----- Locate the object: compute centre of mass via image moments -----
         Moments m = moments(thresh_img, true);
-        if (m.m00 > 0) {
-            double cx = m.m10 / m.m00;
-            double cy = m.m01 / m.m00;
+        bool objectDetected = m.m00 > 0;
+        double cx = 0, cy = 0;
+        if (objectDetected) {
+            cx = m.m10 / m.m00;
+            cy = m.m01 / m.m00;
             std::cout << "Centre of mass: (" << cx << ", " << cy << ")" << std::endl;
         } else {
             std::cout << "No object detected" << std::endl;
         }
 
+        // ----- Extension: draw a border around the detected object(s) -----
+        Mat display_img = frame.clone(); // don't draw on the frame used for thresholding next loop
+        std::vector<std::vector<Point>> contours;
+        findContours(thresh_img, contours, RETR_EXTERNAL, CHAIN_APPROX_SIMPLE);
+        drawContours(display_img, contours, -1, Scalar(255, 255, 255), 2); // white outline
+
+        // ----- Extension: display the centre of mass coordinates on the image -----
+        if (objectDetected) {
+            // Cross-hair marker at the centre of mass
+            drawMarker(display_img, Point(cvRound(cx), cvRound(cy)), Scalar(0, 0, 255),
+                       MARKER_CROSS, 15, 2);
+
+            char text[64];
+            snprintf(text, sizeof(text), "(%.0f, %.0f)", cx, cy);
+            putText(display_img, text, Point(cvRound(cx) + 10, cvRound(cy) - 10),
+                    FONT_HERSHEY_SIMPLEX, 0.6, Scalar(0, 0, 255), 2);
+        }
+
         // ----- Display -----
-        imshow("Camera", frame);
+        imshow("Camera", display_img);
         imshow("Thresholded", thresh_img);
         waitKey(1);
 
